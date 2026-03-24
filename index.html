@@ -1,0 +1,792 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบสรุปข้อมูล Pivot Table & สร้างสลาก</title>
+    
+    <!-- โหลด Tailwind CSS สำหรับจัดการความสวยงาม -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- โหลด SheetJS สำหรับอ่านไฟล์ Excel -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
+
+    <!-- โหลด Config สำหรับ Supabase -->
+    <script src="./index-config.js"></script>
+
+    <!-- โหลด Supabase JS แบบไม่บล็อกหน้า (Defer) -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+    
+    <!-- โหลดระบบ Cloud Logic แบบไม่บล็อกหน้า (Defer) -->
+    <script src="./index-cloud.js" defer></script>
+
+    <style>
+        /* ตั้งค่าฟอนต์ */
+        @import url('https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap');
+        body { font-family: 'Sarabun', sans-serif; transition: background-color 0.3s, color 0.3s; }
+
+        /* Dark Mode Transitions */
+        .dark { background-color: #0f172a !important; color: #f8fafc !important; }
+        .dark .bg-white { background-color: #1e293b !important; border-color: #334155 !important; color: #f8fafc !important; }
+        .dark .text-slate-900 { color: #f1f5f9 !important; }
+        .dark .text-slate-800 { color: #f1f5f9 !important; }
+        .dark .text-slate-700 { color: #cbd5e1 !important; }
+        .dark .text-slate-600 { color: #94a3b8 !important; }
+        .dark .text-slate-500 { color: #94a4b8 !important; }
+        .dark .bg-slate-50 { background-color: #0f172a !important; border-color: #1e293b !important; }
+        .dark .bg-slate-100 { background-color: #334155 !important; }
+        .dark .border-slate-100, .dark .border-slate-200, .dark .border-slate-300 { border-color: #334155 !important; }
+        .dark .shadow-sm, .dark .shadow-2xl { box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.5) !important; }
+        .dark input, .dark select { background-color: #334155 !important; border-color: #475569 !important; color: white !important; }
+        .dark .selectable-product-name, .dark .product-mapping-item { background-color: #1e293b !important; border-color: #334155 !important; }
+        .dark .prefix-item { background-color: #1e293b !important; color: #f1f5f9 !important; }
+        
+        /* ตั้งค่าสำหรับการปรินต์ (Print Media Queries) */
+        @media print {
+            body { background-color: white !important; color: black !important; }
+            .no-print { display: none !important; }
+            .print-area { display: block !important; width: 100% !important; margin: 0 !important; padding: 0 !important; }
+            
+            /* การตั้งค่าสลากพิมพ์ */
+            .label-box { 
+                page-break-inside: avoid; /* ห้ามตัดครึ่งกล่องข้ามหน้า */
+                break-inside: avoid; 
+                background-color: white !important;
+                color: black !important;
+                border: 1px solid #ccc !important;
+            }
+            
+            /* การตั้งค่าตาราง */
+            table { page-break-inside: auto; background-color: white !important; color: black !important; }
+            tr { page-break-inside: avoid; page-break-after: auto; }
+            th, td { border: 1px solid #ccc !important; color: black !important; }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col items-center p-4 md:p-8">
+
+    <!-- Modal กำหนดรหัสสินค้า -->
+    <div id="prefixModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center p-4 pointer-events-none" style="z-index: -1;">
+      <div class="bg-white rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
+        <div class="p-5 border-b border-slate-100 bg-white">
+          <h3 class="text-xl font-bold text-slate-800 flex items-center gap-2">
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#eab308" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> 
+            พบสินค้ารูปแบบรหัสไม่ถูกต้อง
+          </h3>
+          <p class="text-sm text-slate-500 mt-2">ระบบพบรายการที่ไม่มีภาษาอังกฤษหรือตัวเลขขึ้นต้น <br/>กรุณาใช้เมาส์ <b>ลากคลุมข้อความ</b> ที่ต้องการใช้เป็นรหัสสินค้าหลัก</p>
+        </div>
+        <div class="p-5 overflow-y-auto flex-1 bg-slate-50/50" id="invalidProductsList">
+          <!-- List items here -->
+        </div>
+        <div class="p-5 border-t border-slate-100 flex justify-end gap-3 bg-white">
+          <button id="cancelPrefixBtn" class="px-5 py-2.5 text-slate-600 font-bold hover:bg-slate-100 rounded-xl transition-colors">ยกเลิก</button>
+          <button id="confirmPrefixBtn" class="px-5 py-2.5 bg-blue-600 text-white font-bold hover:bg-blue-700 rounded-xl shadow-sm transition-colors">ยืนยันและสร้างตาราง</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Custom Confirm Modal -->
+    <div id="customConfirmModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm hidden items-center justify-center p-4 transition-opacity opacity-0 duration-200 pointer-events-none" style="z-index: -1;">
+      <div class="bg-white rounded-3xl shadow-2xl w-full max-w-sm overflow-hidden transform scale-95 transition-transform duration-200 inner-modal">
+        <div class="p-6 text-center">
+          <div class="w-16 h-16 bg-blue-50 text-blue-500 rounded-full mx-auto flex items-center justify-center mb-4">
+            <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+          </div>
+          <h3 class="text-xl font-bold text-slate-800 mb-2">ยืนยันการตั้งค่ารหัส</h3>
+          <p class="text-slate-500 mb-4 text-sm">คุณต้องการตั้งรหัสสินค้าเป็นชื่อนี้ใช่หรือไม่?</p>
+          <div id="confirmTextPreview" class="text-xl font-bold text-blue-700 bg-blue-50 py-3 px-4 rounded-xl inline-block mx-auto break-words max-w-full border border-blue-100 shadow-sm w-full"></div>
+        </div>
+        <div class="p-4 bg-slate-50 flex gap-3 border-t border-slate-100">
+          <button id="cancelCustomConfirmBtn" class="flex-1 py-2.5 bg-white text-slate-600 font-bold border border-slate-200 rounded-xl hover:bg-slate-50 hover:text-slate-800 transition-colors shadow-sm">ยกเลิก</button>
+          <button id="okCustomConfirmBtn" class="flex-1 py-2.5 bg-blue-600 text-white font-bold rounded-xl shadow-sm hover:bg-blue-700 transition-colors">ยืนยัน</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Header (ซ่อนตอนปรินต์) -->
+    <div class="max-w-6xl w-full mb-8 no-print flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+            <h1 class="text-2xl font-bold text-slate-900 flex items-center gap-3">
+                <span class="p-2 bg-blue-100 text-blue-700 rounded-xl shadow-sm">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+                </span>
+                ระบบสรุปข้อมูล Pivot Table & สร้างสลาก
+            </h1>
+            <p class="text-slate-500 mt-2 text-sm ml-12">ระบบอ่านไฟล์ Excel (HTML/JS) เพื่อจัดกลุ่มสินค้าอัตโนมัติ</p>
+        </div>
+        <div class="flex gap-2 items-center">
+            <!-- Theme Toggle -->
+            <button id="themeToggle" class="p-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 rounded-xl shadow-sm transition-all" title="สลับโหมด มืด/สว่าง">
+                <svg id="themeIcon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></svg>
+            </button>
+            <button id="navCreateBtn" class="px-5 py-2.5 bg-blue-600 text-white rounded-xl shadow-sm font-bold hover:bg-blue-700 transition">สร้างตารางใหม่</button>
+            <button id="navHistoryBtn" class="px-5 py-2.5 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl shadow-sm font-bold transition">ประวัติการสร้างฉลาก TIKTOK</button>
+        </div>
+    </div>
+
+    <!-- MAIN APP: CREATE VIEW -->
+    <div id="createView" class="max-w-6xl w-full flex flex-col lg:flex-row gap-6">
+        
+        <!-- ฝั่งซ้าย: เมนูควบคุม (ซ่อนตอนปรินต์) -->
+        <div class="lg:w-1/3 flex flex-col gap-4 no-print">
+            <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-6 sticky top-8">
+                
+                <div class="flex items-center gap-2 mb-4">
+                    <div class="w-6 h-6 rounded-full bg-blue-100 text-blue-700 font-bold text-xs flex items-center justify-center">1</div>
+                    <h2 class="text-sm font-bold text-slate-700">อัปโหลดไฟล์ Excel</h2>
+                </div>
+                
+                <!-- กล่องอัปโหลดไฟล์ -->
+                <input type="file" id="fileInput" accept=".xlsx, .xls" class="hidden" />
+                <div id="uploadBox" class="border-2 border-dashed border-slate-300 hover:border-blue-400 hover:bg-blue-50/50 rounded-2xl p-6 flex flex-col items-center justify-center text-center cursor-pointer transition-all">
+                    <div id="uploadIcon" class="text-blue-500 mb-3">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                    </div>
+                    <div id="uploadTextMain" class="text-slate-600 font-medium text-sm mt-1">คลิกเพื่อเลือกไฟล์</div>
+                    <div id="uploadTextSub" class="text-slate-400 text-xs mt-1">รองรับไฟล์ .xlsx หรือ .xls</div>
+                </div>
+
+                <hr class="my-6 border-slate-100" />
+
+                <div class="flex items-center gap-2 mb-4">
+                    <div class="w-6 h-6 rounded-full bg-blue-100 text-blue-700 font-bold text-xs flex items-center justify-center">2</div>
+                    <h2 class="text-sm font-bold text-slate-700">ประมวลผลข้อมูล</h2>
+                </div>
+                
+                <!-- ปุ่มประมวลผล -->
+                <button id="processBtn" disabled class="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 disabled:cursor-not-allowed border border-transparent text-white font-semibold py-3.5 px-4 rounded-xl transition-all shadow-sm">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+                    <span id="processBtnText">สร้าง Pivot Table</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- ฝั่งขวา: พื้นที่แสดงผลลัพธ์ -->
+        <div class="lg:w-2/3 print-area">
+            
+            <!-- สถานะว่างเปล่า (ยังไม่มีข้อมูล) -->
+            <div id="emptyState" class="bg-white rounded-3xl border-2 border-slate-200 border-dashed h-full min-h-[400px] flex flex-col items-center justify-center text-slate-400 p-8 transition-all no-print">
+                <div class="w-20 h-20 bg-slate-50 rounded-full flex items-center justify-center mb-5 text-slate-300">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+                </div>
+                <p class="text-slate-600 font-bold text-lg">ยังไม่มีข้อมูลแสดงผล</p>
+                <p class="text-sm mt-2 text-center max-w-sm leading-relaxed text-slate-500">
+                    อัปโหลดไฟล์ Excel ของคุณที่กล่องเมนูด้านซ้าย แล้วกดปุ่ม <strong>"สร้าง Pivot Table"</strong> <br/> เพื่อดูผลลัพธ์ที่นี่
+                </p>
+            </div>
+
+            <!-- กล่องแสดงผลลัพธ์ (ตาราง & สลาก) -->
+            <div id="resultState" class="hidden bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden min-h-[500px] flex-col print:border-none print:shadow-none print:bg-transparent">
+                
+                <!-- แถบเมนูควบคุมมุมมอง (ซ่อนตอนปรินต์) -->
+                <div class="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row items-start sm:items-center justify-between bg-slate-50/50 sticky top-0 z-10 no-print gap-4">
+                    <div class="flex bg-slate-200/50 p-1 rounded-lg">
+                        <button id="viewTableBtn" class="flex items-center gap-2 px-4 py-2 rounded-md text-sm font-bold transition-all bg-white text-blue-700 shadow-sm">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg> 
+                            แบบตารางสรุป
+                        </button>
+                        <button id="viewLabelBtn" class="flex items-center gap-2 px-4 py-2 rounded-md text-sm font-bold transition-all text-slate-500 hover:text-slate-700">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" stroke-dasharray="4 4"/><path d="M8 12h8"/></svg>
+                            รูปแบบสลากพิมพ์
+                        </button>
+                    </div>
+
+                    <div class="flex gap-2">
+                        <button id="saveCloudBtn" class="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg font-bold shadow-sm transition-colors">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                            Save Files
+                        </button>
+                        <button id="printBtn" class="flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white px-5 py-2 rounded-lg font-bold shadow-sm transition-colors">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
+                            <span id="printBtnText">สั่งพิมพ์ตาราง</span>
+                        </button>
+                    </div>
+                </div>
+                
+                <!-- พื้นที่เรนเดอร์เนื้อหา -->
+                <div class="p-4 print:p-0">
+                    <!-- ตาราง -->
+                    <div id="tableContainer" class="overflow-x-auto border border-slate-200 rounded-xl print:border-none print:overflow-visible block">
+                        <table class="w-full text-left border-collapse min-w-[500px] print:text-black">
+                            <thead>
+                                <tr class="bg-slate-100 text-slate-700 text-sm uppercase tracking-wider border-b-2 border-slate-200 print:bg-slate-200">
+                                    <th class="px-6 py-4 font-bold w-3/5">Row Labels (Product & SKU)</th>
+                                    <th class="px-6 py-4 font-bold text-right border-l border-slate-200">Count of Quantity</th>
+                                    <th class="px-6 py-4 font-bold text-right border-l border-slate-200">Max of ราคา</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tableBody" class="bg-white">
+                                <!-- เนื้อหาตารางจะถูกสร้างด้วย JS -->
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- สลากพิมพ์ (ขนาดเล็กลง) -->
+                    <div id="labelContainer" class="hidden flex-wrap gap-4 justify-center print:gap-[10px] print:justify-start">
+                        <!-- เนื้อหาสลากจะถูกสร้างด้วย JS -->
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MAIN APP: HISTORY VIEW -->
+    <div id="historyView" class="max-w-6xl w-full hidden no-print flex-col gap-6">
+        <div class="bg-white p-6 md:p-8 rounded-3xl shadow-sm border border-slate-200 min-h-[500px]">
+            <h2 class="text-xl font-bold text-slate-800 mb-6 flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-blue-500"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                ประวัติการสร้างฉลาก TIKTOK
+            </h2>
+            
+            <!-- Filters -->
+            <div class="flex flex-wrap gap-4 mb-6 bg-slate-50 p-4 rounded-2xl border border-slate-100">
+                <select id="filterYear" class="p-2.5 border border-slate-300 rounded-xl outline-none min-w-[120px] focus:border-blue-500"><option value="">ทุกปี</option></select>
+                <select id="filterMonth" class="p-2.5 border border-slate-300 rounded-xl outline-none min-w-[120px] focus:border-blue-500">
+                    <option value="">ทุกเดือน</option>
+                    <option value="01">01 - มกราคม</option><option value="02">02 - กุมภาพันธ์</option>
+                    <option value="03">03 - มีนาคม</option><option value="04">04 - เมษายน</option>
+                    <option value="05">05 - พฤษภาคม</option><option value="06">06 - มิถุนายน</option>
+                    <option value="07">07 - กรกฎาคม</option><option value="08">08 - สิงหาคม</option>
+                    <option value="09">09 - กันยายน</option><option value="10">10 - ตุลาคม</option>
+                    <option value="11">11 - พฤศจิกายน</option><option value="12">12 - ธันวาคม</option>
+                </select>
+                <select id="filterDay" class="p-2.5 border border-slate-300 rounded-xl outline-none min-w-[120px] focus:border-blue-500"><option value="">ทุกวันที่</option></select>
+                <button id="btnLoadHistory" class="px-6 py-2.5 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded-xl shadow-sm transition-colors">ค้นหาข้อมูล</button>
+            </div>
+            
+            <!-- Table List -->
+            <div class="overflow-x-auto border border-slate-200 rounded-2xl">
+                <table class="w-full text-left border-collapse min-w-[600px]">
+                    <thead>
+                        <tr class="bg-slate-100 text-slate-700 text-sm border-b-2 border-slate-200">
+                            <th class="p-4 font-bold">วันที่ของข้อมูล</th>
+                            <th class="p-4 font-bold w-1/2">ชื่อรายการ (Title)</th>
+                            <th class="p-4 font-bold">เวลาบันทึก (อัปโหลด)</th>
+                            <th class="p-4 font-bold text-center">จัดการ</th>
+                        </tr>
+                    </thead>
+                    <tbody id="historyTableBody">
+                        <tr><td colspan="4" class="p-8 text-center text-slate-500">กำลังโหลด หรือโปรดระบุเงื่อนไขและกดค้นหา...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Save Cloud Modal -->
+    <div id="saveModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm hidden items-center justify-center p-4 transition-opacity opacity-0 duration-200 pointer-events-none" style="z-index: -1;">
+      <div class="bg-white rounded-3xl shadow-2xl w-full max-w-sm overflow-hidden transform scale-95 transition-transform duration-200 inner-modal">
+        <div class="p-6">
+          <h3 class="text-xl font-bold text-slate-800 mb-4 flex items-center gap-2">
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-blue-500"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+            Save Files
+          </h3>
+          <div class="flex flex-col gap-4">
+              <div>
+                  <label class="text-sm font-bold text-slate-700">ชื่อรายการ (เช่น ยอดขายวันตรุษจีน)</label>
+                  <input type="text" id="saveTitleInput" class="w-full mt-1.5 p-3 border border-slate-300 rounded-xl outline-none focus:border-blue-500 bg-slate-50 transition-colors" placeholder="ระบุชื่อรายการ...">
+              </div>
+              <div>
+                  <label class="text-sm font-bold text-slate-700">ข้อมูลวันที่</label>
+                  <input type="date" id="saveDateInput" class="w-full mt-1.5 p-3 border border-slate-300 rounded-xl outline-none focus:border-blue-500 bg-slate-50 transition-colors">
+              </div>
+          </div>
+        </div>
+        <div class="p-4 bg-slate-50 flex gap-3 border-t border-slate-100">
+          <button id="closeSaveModalBtn" class="flex-1 py-3 bg-white text-slate-600 font-bold border border-slate-200 hover:bg-slate-100 transition-colors rounded-xl">ยกเลิก</button>
+          <button id="confirmSaveCloudBtn" class="flex-1 py-3 bg-blue-600 text-white font-bold rounded-xl shadow-sm hover:bg-blue-700 transition-colors">อัปโหลด</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- JavaScript Logic -->
+    <script>
+        // ระบบแจ้งเตือน Error ทันทีเพื่อหาสาเหตุ
+        window.onerror = function(message, source, lineno, colno, error) {
+            alert(`[ระบบตรวจพบข้อผิดพลาด]\nข้อความ: ${message}\nบรรทัด: ${lineno}\nคอลัมน์: ${colno}\nกรุณาแจ้งภาพนี้ให้ผู้พัฒนา`);
+            return false;
+        };
+
+        // ตัวแปรเก็บข้อมูล
+        let currentFile = null;
+        let pivotData = [];
+        window.globalPivotData = []; // ส่งออกหน้าจอ
+        let viewMode = 'table';
+        let customPrefixMap = {};
+        let currentJsonData = [];
+
+        // Elements
+        const fileInput = document.getElementById('fileInput');
+        const uploadBox = document.getElementById('uploadBox');
+        const processBtn = document.getElementById('processBtn');
+        const processBtnText = document.getElementById('processBtnText');
+        
+        const emptyState = document.getElementById('emptyState');
+        const resultState = document.getElementById('resultState');
+        
+        const viewTableBtn = document.getElementById('viewTableBtn');
+        const viewLabelBtn = document.getElementById('viewLabelBtn');
+        const tableContainer = document.getElementById('tableContainer');
+        const labelContainer = document.getElementById('labelContainer');
+        const tableBody = document.getElementById('tableBody');
+        const printBtn = document.getElementById('printBtn');
+        const printBtnText = document.getElementById('printBtnText');
+        
+        const prefixModal = document.getElementById('prefixModal');
+        const cancelPrefixBtn = document.getElementById('cancelPrefixBtn');
+        const confirmPrefixBtn = document.getElementById('confirmPrefixBtn');
+        
+        // Custom Confirm Modal Elements
+        const customConfirmModal = document.getElementById('customConfirmModal');
+        const innerModal = customConfirmModal.querySelector('.inner-modal');
+        const confirmTextPreview = document.getElementById('confirmTextPreview');
+        const cancelCustomConfirmBtn = document.getElementById('cancelCustomConfirmBtn');
+        const okCustomConfirmBtn = document.getElementById('okCustomConfirmBtn');
+        
+        let pendingConfirmation = null;
+
+        function showCustomConfirm(text, onConfirm) {
+            confirmTextPreview.innerText = text;
+            customConfirmModal.style.zIndex = '60';
+            customConfirmModal.classList.remove('hidden', 'pointer-events-none');
+            customConfirmModal.classList.add('flex', 'pointer-events-auto');
+            setTimeout(() => {
+                customConfirmModal.classList.remove('opacity-0');
+                innerModal.classList.remove('scale-95');
+                innerModal.classList.add('scale-100');
+            }, 10);
+            pendingConfirmation = onConfirm;
+        }
+
+        function hideCustomConfirm() {
+            customConfirmModal.classList.add('opacity-0', 'pointer-events-none');
+            customConfirmModal.classList.remove('pointer-events-auto');
+            innerModal.classList.remove('scale-100');
+            innerModal.classList.add('scale-95');
+            setTimeout(() => {
+                customConfirmModal.classList.add('hidden');
+                customConfirmModal.classList.remove('flex');
+                customConfirmModal.style.zIndex = '-1';
+                pendingConfirmation = null;
+            }, 200);
+        }
+
+        cancelCustomConfirmBtn.addEventListener('click', hideCustomConfirm);
+
+        okCustomConfirmBtn.addEventListener('click', () => {
+            if (pendingConfirmation) pendingConfirmation();
+            hideCustomConfirm();
+        });
+        
+        // จัดการ Modal การแมประหัส
+        cancelPrefixBtn.addEventListener('click', () => {
+            prefixModal.classList.add('hidden', 'pointer-events-none');
+            prefixModal.classList.remove('flex', 'pointer-events-auto');
+            prefixModal.style.zIndex = '-1';
+            resetProcessBtn();
+        });
+
+        confirmPrefixBtn.addEventListener('click', () => {
+            prefixModal.classList.add('hidden', 'pointer-events-none');
+            prefixModal.classList.remove('flex', 'pointer-events-auto');
+            prefixModal.style.zIndex = '-1';
+            processBtn.disabled = true;
+            processBtnText.innerText = "กำลังสร้าง...";
+            setTimeout(buildPivotAndRender, 100);
+        });
+
+        // เปิดฟังก์ชันให้โมดูลอื่นเรียกใช้ได้ (index-cloud.js)
+        window.prepRemoteLoad = function() {
+            emptyState.style.display = 'none';
+            resultState.style.display = 'flex';
+            tableBody.innerHTML = '<tr><td colspan="3" class="p-8 text-center font-bold text-slate-500">กำลังดาวน์โหลดข้อมูลตารางจากคลาวด์...</td></tr>';
+            labelContainer.innerHTML = '';
+            switchView('table');
+        };
+
+        window.applyRemoteData = function(data) {
+            pivotData = data;
+            window.globalPivotData = pivotData;
+            renderData();
+        };
+
+        // จัดการลากคลุมข้อความเพื่อเลือกรหัส
+        document.addEventListener('mouseup', () => {
+            if (prefixModal.classList.contains('hidden')) return;
+            if (!customConfirmModal.classList.contains('hidden')) return; // ป้องกันการเรียกซ้ำถ้า modal ยืนยันเปิดอยู่
+            
+            const selection = window.getSelection();
+            if (selection.rangeCount > 0 && !selection.isCollapsed) {
+                const node = selection.anchorNode.parentElement;
+                if (node && node.closest('.selectable-product-name')) {
+                    const selectedText = selection.toString().trim();
+                    if (selectedText) {
+                        const container = node.closest('.product-mapping-item');
+                        const preview = container.querySelector('.selected-prefix');
+                        const original = container.getAttribute('data-original');
+                        
+                        showCustomConfirm(selectedText, () => {
+                            preview.innerText = selectedText;
+                            preview.classList.remove('bg-yellow-100', 'text-black');
+                            preview.classList.add('bg-green-100', 'text-green-800');
+                            customPrefixMap[original] = selectedText;
+                        });
+                        
+                        selection.removeAllRanges();
+                    }
+                }
+            }
+        });
+
+        // 1. จัดการการอัปโหลดไฟล์
+        uploadBox.addEventListener('click', () => fileInput.click());
+        
+        fileInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (file) {
+                currentFile = file;
+                window.globalCurrentFile = file; // ส่งตัวแปรไฟล์ไปให้ index-cloud.js
+                
+                // เปลี่ยน UI ของกล่องอัปโหลดเป็นสีเขียว
+                uploadBox.className = "border-2 border-dashed border-green-400 bg-green-50/50 rounded-2xl p-6 flex flex-col items-center justify-center text-center cursor-pointer transition-all";
+                document.getElementById('uploadIcon').innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-green-500 mb-2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 13h2"/><path d="M8 17h2"/><path d="M14 13h2"/><path d="M14 17h2"/></svg>`;
+                document.getElementById('uploadTextMain').className = "text-green-700 font-semibold text-sm mt-2 truncate w-full px-2";
+                document.getElementById('uploadTextMain').innerText = file.name;
+                document.getElementById('uploadTextSub').className = "text-green-500 text-xs mt-1";
+                document.getElementById('uploadTextSub').innerText = "คลิกเพื่อเปลี่ยนไฟล์ใหม่";
+                
+                processBtn.disabled = false;
+                processBtn.classList.remove('bg-slate-100', 'text-slate-400', 'border-slate-200');
+                processBtn.classList.add('bg-blue-600', 'text-white');
+            }
+        });
+
+        // 2. จัดการการประมวลผล (สร้าง Pivot Table)
+        processBtn.addEventListener('click', () => {
+            if (!currentFile) return;
+
+            processBtn.disabled = true;
+            processBtnText.innerText = "กำลังสร้าง...";
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const data = new Uint8Array(e.target.result);
+                    const workbook = window.XLSX.read(data, { type: 'array' });
+                    
+                    const sheetName = workbook.SheetNames.includes("OrderSKUList") 
+                                    ? "OrderSKUList" 
+                                    : workbook.SheetNames[0];
+                    const worksheet = workbook.Sheets[sheetName];
+                    currentJsonData = window.XLSX.utils.sheet_to_json(worksheet, { header: 1 });
+
+                    if (currentJsonData.length === 0) {
+                        alert("ไม่พบข้อมูลในไฟล์");
+                        resetProcessBtn();
+                        return;
+                    }
+
+                    checkAndProcessData();
+
+                } catch (err) {
+                    console.error(err);
+                    alert("เกิดข้อผิดพลาดในการประมวลผล กรุณาตรวจสอบไฟล์ Excel");
+                    resetProcessBtn();
+                }
+            };
+            reader.readAsArrayBuffer(currentFile);
+        });
+
+        function checkAndProcessData() {
+            let invalidProducts = new Set();
+            
+            for (let i = 1; i < currentJsonData.length; i++) {
+                const row = currentJsonData[i];
+                if (!row || (!row[0] && !row[7])) continue;
+                const productName = row[7] ? String(row[7]).trim() : "(Blank)";
+                
+                let prefix = customPrefixMap[productName] || '';
+                if (!prefix) {
+                    const match = productName.match(/^[a-zA-Z0-9\s\-_.,()&/]+/);
+                    prefix = match ? match[0].trim() : '';
+                }
+                
+                // ถ้ารหัสที่ดึงได้ ไม่มีพยัญชนะหรือตัวเลขเลย แสดงว่ามีความผิดปกติ
+                if (!/[a-zA-Z0-9]/.test(prefix)) {
+                    invalidProducts.add(productName);
+                }
+            }
+            
+            if (invalidProducts.size > 0) {
+                showPrefixModal(Array.from(invalidProducts));
+            } else {
+                buildPivotAndRender();
+            }
+        }
+
+        function showPrefixModal(products) {
+            const listContainer = document.getElementById('invalidProductsList');
+            listContainer.innerHTML = '';
+            
+            products.forEach(p => {
+                const safeP = p.replace(/"/g, '&quot;');
+                const currentMapped = customPrefixMap[p];
+                const previewClass = currentMapped ? "bg-green-100 text-green-800" : "bg-yellow-100 text-black";
+                const previewText = currentMapped ? currentMapped : "- (คลุมแถบดำข้อความด้านล่าง)";
+                
+                listContainer.innerHTML += `
+                    <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 mb-3 product-mapping-item" data-original="${safeP}">
+                      <div class="text-xs text-blue-500 font-bold mb-2 flex items-center gap-1">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                        ลากคลุมแถบดำข้อความด้านล่างเพื่อเลือกรหัส:
+                      </div>
+                      <div class="font-medium text-lg text-slate-800 selectable-product-name select-text cursor-text p-3 bg-slate-50 hover:bg-slate-100 rounded-xl border border-slate-200 transition-colors leading-relaxed">${p}</div>
+                      <div class="mt-3 text-sm text-slate-600 font-bold flex items-center gap-2">
+                        รหัสที่เลือก: <span class="selected-prefix ${previewClass} px-2 py-1 rounded-lg transition-colors">${previewText}</span>
+                      </div>
+                    </div>
+                `;
+            });
+            
+            prefixModal.style.zIndex = '50';
+            prefixModal.classList.remove('hidden', 'pointer-events-none');
+            prefixModal.classList.add('flex', 'pointer-events-auto');
+        }
+
+        function buildPivotAndRender() {
+            const pivotMap = {};
+
+            // ข้ามแถว Header เริ่มที่ index 1
+            for (let i = 1; i < currentJsonData.length; i++) {
+                const row = currentJsonData[i];
+                if (!row || (!row[0] && !row[7])) continue;
+
+                const colP_val = parseFloat(row[15]) || 0; 
+                const colN_val = parseFloat(row[13]) || 0; 
+                const colJ_val = parseFloat(row[9]) || 0;  
+                
+                let price = 0;
+                if (colJ_val !== 0) {
+                    price = (colP_val + colN_val) / colJ_val;
+                }
+
+                const productName = row[7] ? String(row[7]).trim() : "(Blank)";
+                const sellerSku = row[6] ? String(row[6]).trim() : "(Blank)";
+
+                let prefix = customPrefixMap[productName] || '';
+                if (!prefix) {
+                    const match = productName.match(/^[a-zA-Z0-9\s\-_.,()&/]+/);
+                    prefix = match ? match[0].trim() : '';
+                }
+
+                // Group Product
+                if (!pivotMap[productName]) {
+                    pivotMap[productName] = { count: 0, maxPrice: 0, skus: {}, engPrefix: prefix };
+                }
+                pivotMap[productName].count += 1; 
+                pivotMap[productName].maxPrice = Math.max(pivotMap[productName].maxPrice, price);
+
+                // Group SKU
+                if (!pivotMap[productName].skus[sellerSku]) {
+                    pivotMap[productName].skus[sellerSku] = { count: 0, maxPrice: 0 };
+                }
+                pivotMap[productName].skus[sellerSku].count += 1;
+                pivotMap[productName].skus[sellerSku].maxPrice = Math.max(pivotMap[productName].skus[sellerSku].maxPrice, price);
+            }
+
+            // แปลง Map เป็น Array
+            pivotData = Object.keys(pivotMap).sort().map(prodName => ({
+                name: prodName,
+                engPrefix: pivotMap[prodName].engPrefix,
+                count: pivotMap[prodName].count,
+                maxPrice: pivotMap[prodName].maxPrice,
+                children: Object.keys(pivotMap[prodName].skus).sort().map(sku => ({
+                    name: sku,
+                    count: pivotMap[prodName].skus[sku].count,
+                    maxPrice: pivotMap[prodName].skus[sku].maxPrice,
+                }))
+            }));
+            window.globalPivotData = pivotData;
+
+            renderData();
+            
+            // แสดงผลฝั่งขวา
+            emptyState.style.display = 'none';
+            resultState.style.display = 'flex';
+            resetProcessBtn();
+        }
+
+        function resetProcessBtn() {
+            processBtn.disabled = false;
+            processBtnText.innerText = "สร้าง Pivot Table";
+        }
+
+        // 3. จัดการการเรนเดอร์ UI
+        function renderData() {
+            renderTable();
+            renderLabels();
+        }
+
+        function renderTable() {
+            let html = '';
+            let totalCount = 0;
+            let grandMaxPrice = 0;
+
+            pivotData.forEach(product => {
+                totalCount += product.count;
+                grandMaxPrice = Math.max(grandMaxPrice, product.maxPrice);
+
+                html += `
+                    <tr class="bg-blue-50/60 border-b border-slate-200 hover:bg-blue-100/50 transition-colors">
+                        <td class="px-6 py-3 font-bold text-slate-800 flex items-center gap-3">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-blue-600"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+                            ${product.name}
+                        </td>
+                        <td class="px-6 py-3 font-bold text-right text-blue-900 border-l border-slate-200/50 bg-blue-50/30">${product.count}</td>
+                        <td class="px-6 py-3 font-bold text-right text-blue-900 border-l border-slate-200/50 bg-blue-50/30">${product.maxPrice > 0 ? product.maxPrice.toFixed(2) : '0'}</td>
+                    </tr>
+                `;
+
+                product.children.forEach(sku => {
+                    html += `
+                        <tr class="border-b border-slate-100 hover:bg-slate-50 transition-colors group">
+                            <td class="px-6 py-2.5 pl-14 text-slate-600 flex items-center gap-2">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-slate-300"><polyline points="15 10 20 15 15 20"></polyline><path d="M4 4v7a4 4 0 0 0 4 4h12"></path></svg>
+                                <span class="font-medium group-hover:text-slate-900">${sku.name}</span>
+                            </td>
+                            <td class="px-6 py-2.5 text-right text-slate-600 text-sm tabular-nums border-l border-slate-100 group-hover:border-slate-200">${sku.count}</td>
+                            <td class="px-6 py-2.5 text-right text-slate-600 text-sm tabular-nums border-l border-slate-100 group-hover:border-slate-200">${sku.maxPrice > 0 ? sku.maxPrice.toFixed(2) : '0'}</td>
+                        </tr>
+                    `;
+                });
+            });
+
+            // แถว Grand Total
+            html += `
+                <tr class="bg-slate-800 text-white border-t-4 border-slate-400">
+                    <td class="px-6 py-4 font-bold text-right uppercase tracking-wider text-sm">Grand Total</td>
+                    <td class="px-6 py-4 font-bold text-right text-lg border-l border-slate-600">${totalCount}</td>
+                    <td class="px-6 py-4 font-bold text-right text-lg border-l border-slate-600">${grandMaxPrice.toFixed(2)}</td>
+                </tr>
+            `;
+
+            tableBody.innerHTML = html;
+        }
+
+        function renderLabels() {
+            let html = '';
+            
+            pivotData.forEach(product => {
+                const priceFormatted = product.maxPrice > 0 ? product.maxPrice.toFixed(0) : '0';
+                const engPrefix = product.engPrefix;
+                
+                // กำหนดข้อความด้านล่างรหัสหลักและขนาดตัวอักษร
+                let subTitle = '';
+                let subTitleClass = '';
+
+                if (product.children.length === 1) {
+                    subTitle = product.children[0].name;
+                    subTitleClass = 'text-lg line-clamp-2 text-slate-700'; // แบบเดิม (ตัวใหญ่หน่อย)
+                } else {
+                    // เอา SKU ทั้งหมดมาเรียงกันคั่นด้วยลูกน้ำ
+                    subTitle = product.children.map(sku => sku.name).join(', ');
+                    subTitleClass = 'text-[9px] line-clamp-4 text-slate-500 font-normal'; // ตัวเล็กลงมากและยอมให้ตัดตก
+                }
+                
+                html += `
+                    <div class="label-box bg-white flex flex-col flex-none justify-between items-center text-center p-2 print:p-1 overflow-hidden"
+                         style="width: 2.2in; height: 1.5in; min-width: 2.2in; max-width: 2.2in; min-height: 1.5in; max-height: 1.5in; box-sizing: border-box; border: 1px dashed #ccc;">
+                        <div class="w-full flex-1 flex flex-col justify-center min-w-0 overflow-hidden">
+                            ${engPrefix ? `<div class="font-bold text-3xl leading-none w-full truncate mb-1 text-slate-900 tracking-tight">${engPrefix}</div>` : ''}
+                            <div class="font-bold ${subTitleClass} break-words leading-tight mt-1 w-full overflow-hidden">${subTitle}</div>
+                        </div>
+                        <div class="font-bold text-xs w-full shrink-0 pb-1 mt-auto pt-1 border-t border-slate-100 flex justify-center gap-3">
+                            <span>จำนวน: <span class="text-sm">${product.count}</span></span>
+                            <span>ราคา: ${priceFormatted}</span>
+                        </div>
+                    </div>
+                `;
+            });
+
+            labelContainer.innerHTML = html;
+        }
+
+        // 4. สลับโหมดและสั่งพิมพ์
+        function switchView(mode) {
+            viewMode = mode;
+            
+            // ปรับสีปุ่ม
+            if (mode === 'table') {
+                viewTableBtn.className = "flex items-center gap-2 px-4 py-2 rounded-md text-sm font-bold transition-all bg-white text-blue-700 shadow-sm";
+                viewLabelBtn.className = "flex items-center gap-2 px-4 py-2 rounded-md text-sm font-bold transition-all text-slate-500 hover:text-slate-700";
+                
+                tableContainer.classList.remove('hidden');
+                tableContainer.classList.add('block');
+                labelContainer.classList.remove('flex');
+                labelContainer.classList.add('hidden');
+                
+                printBtnText.innerText = "สั่งพิมพ์ตาราง";
+            } else {
+                viewLabelBtn.className = "flex items-center gap-2 px-4 py-2 rounded-md text-sm font-bold transition-all bg-white text-blue-700 shadow-sm";
+                viewTableBtn.className = "flex items-center gap-2 px-4 py-2 rounded-md text-sm font-bold transition-all text-slate-500 hover:text-slate-700";
+                
+                labelContainer.classList.remove('hidden');
+                labelContainer.classList.add('flex');
+                tableContainer.classList.remove('block');
+                tableContainer.classList.add('hidden');
+                
+                printBtnText.innerText = "สั่งพิมพ์สลาก";
+            }
+        }
+
+        viewTableBtn.addEventListener('click', () => switchView('table'));
+        viewLabelBtn.addEventListener('click', () => switchView('labels'));
+
+        printBtn.addEventListener('click', () => {
+            try {
+                window.print();
+            } catch(e) {
+                alert("เบราว์เซอร์ของคุณไม่อนุญาตให้พิมพ์ผ่านหน้าพรีวิวนี้ กรุณาบันทึกเป็นไฟล์ .html แล้วเปิดด้วยเบราว์เซอร์โดยตรงครับ");
+            }
+        });
+
+        // ฟังก์ชันล้างปุ่มสร้างตาราง (เพื่อให้กดใหม่ได้ถ้ามี Error หรือ ยกเลิก)
+        function resetProcessBtn() {
+            if (processBtn && processBtnText) {
+                processBtn.disabled = false;
+                processBtnText.innerText = "สร้าง Pivot Table";
+            }
+        }
+
+        // --- ระบบ Dark Mode ---
+        const themeToggle = document.getElementById('themeToggle');
+        const themeIcon = document.getElementById('themeIcon');
+        
+        function setTheme(isDark) {
+            if (isDark) {
+                document.body.classList.add('dark');
+                // Icon: Moon
+                themeIcon.innerHTML = `<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>`;
+                localStorage.setItem('theme', 'dark');
+            } else {
+                document.body.classList.remove('dark');
+                // Icon: Sun
+                themeIcon.innerHTML = `<circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path>`;
+                localStorage.setItem('theme', 'light');
+            }
+        }
+
+        // ตรวจสอบ Theme เริ่มต้น
+        const savedTheme = localStorage.getItem('theme');
+        const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        setTheme(savedTheme === 'dark' || (!savedTheme && prefersDark));
+
+        if (themeToggle) {
+            themeToggle.addEventListener('click', () => {
+                const isDark = document.body.classList.contains('dark');
+                setTheme(!isDark);
+            });
+        }
+    </script>
+</body>
+</html>
